@@ -1,0 +1,17 @@
+{
+  "name": "progressy — Alarmed Time Structurer",
+  "short_name": "progressy",
+  "description": "Sequenced schedule timers with natural voice alerts, voice-prompted delays, analytics, and friend progress sharing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
