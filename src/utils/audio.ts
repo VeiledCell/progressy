@@ -502,10 +502,10 @@ export function buildVoicePromptSpeech(
   nextBlock: TimerBlock,
   delaySec: number
 ): string {
-  const delayText = formatSpokenDuration(delaySec);
   if (finishedBlock.customAnnouncement?.trim()) {
-    return `${finishedBlock.customAnnouncement.trim()} Say okay to start ${nextBlock.label}, or say hold on for ${delayText} more.`;
+    return finishedBlock.customAnnouncement.trim();
   }
+  const delayText = formatSpokenDuration(delaySec);
   return `${finishedBlock.label} is up. Next is ${nextBlock.label}. Say okay to continue, or say hold on for ${delayText} more.`;
 }
 

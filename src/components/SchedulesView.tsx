@@ -628,7 +628,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
                       <label>
                         Custom Voice Announcement{' '}
                         <span className="muted-inline">
-                          (optional — defaults to announcing finished & next timer labels)
+                          (optional — speaks only your custom script instead of the default prompt)
                         </span>
                       </label>
                       <div className="ringtone-row">
