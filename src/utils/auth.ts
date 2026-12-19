@@ -168,6 +168,53 @@ export async function signInWithEmail(
   return { session };
 }
 
+export function getGoogleClientId(): string {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  return env?.VITE_GOOGLE_CLIENT_ID?.trim() || '';
+}
+
+export async function createGoogleNonce(): Promise<{ rawNonce: string; hashedNonce: string }> {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const rawNonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawNonce));
+  const hashedNonce = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, '0')
+  ).join('');
+  return { rawNonce, hashedNonce };
+}
+
+export async function signInWithGoogleIdToken(
+  idToken: string,
+  nonce?: string
+): Promise<{ session?: UserSession; error?: string }> {
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
+  }
+  const { data, error } = await supabase.auth.signInWithIdToken({
+    provider: 'google',
+    token: idToken,
+    nonce,
+  });
+  if (error) {
+    if (
+      error.message.toLowerCase().includes('provider') ||
+      error.message.toLowerCase().includes('client')
+    ) {
+      return {
+        error: `${error.message}. Make sure Google is enabled in Supabase Auth → Providers with your Google Client ID.`,
+      };
+    }
+    return { error: error.message };
+  }
+  if (!data.user) {
+    return { error: 'Google sign-in did not return a user session.' };
+  }
+  const session = supabaseUserToSession(data.user);
+  saveCachedSession(session);
+  return { session };
+}
+
 export async function signInWithGoogleOAuth(): Promise<{ error?: string }> {
   if (!supabase || !isSupabaseConfigured) {
     return { error: 'Cloud authentication is not configured for this build.' };

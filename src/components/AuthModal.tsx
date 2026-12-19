@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Cloud,
@@ -13,10 +13,13 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import {
+  createGoogleNonce,
   createGuestSession,
+  getGoogleClientId,
   GUEST_LIMITS,
   saveCachedSession,
   signInWithEmail,
+  signInWithGoogleIdToken,
   signInWithGoogleOAuth,
   signUpWithEmail,
 } from '../utils/auth';
@@ -28,6 +31,23 @@ interface AuthModalProps {
   onAuthenticated: (session: UserSession) => void;
   onSignOut: () => void;
   onClose: () => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (opts: {
+            client_id: string;
+            nonce?: string;
+            callback: (res: { credential: string }) => void;
+          }) => void;
+          renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
+        };
+      };
+    };
+  }
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -45,6 +65,80 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
+  const googleClientId = getGoogleClientId();
+
+  // Render official Google Identity Services button -> Supabase signInWithIdToken
+  useEffect(() => {
+    if (!googleClientId || currentUser.provider !== 'guest') return;
+    let cancelled = false;
+
+    const initGis = async () => {
+      if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) return;
+      const { rawNonce, hashedNonce } = await createGoogleNonce();
+      if (cancelled || !googleBtnRef.current) return;
+
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        nonce: hashedNonce,
+        callback: async (response) => {
+          setError(null);
+          setInfoMsg(null);
+          setBusy(true);
+          try {
+            const res = await signInWithGoogleIdToken(response.credential, rawNonce);
+            if (res.error) {
+              setError(res.error);
+            } else if (res.session) {
+              onAuthenticated(res.session);
+            }
+          } finally {
+            setBusy(false);
+          }
+        },
+      });
+
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'filled_blue',
+        size: 'large',
+        width: 380,
+        text: 'continue_with',
+        shape: 'pill',
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      initGis();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', initGis, { once: true });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      initGis();
+    };
+    document.head.appendChild(script);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [googleClientId, currentUser.provider, onAuthenticated]);
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +171,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleGoogleClick = async () => {
+  const handleGoogleFallbackClick = async () => {
     setError(null);
     setInfoMsg(null);
     setBusy(true);
@@ -189,32 +283,36 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         )}
 
         <div className="google-auth-section">
-          <button
-            type="button"
-            className="btn btn-google"
-            disabled={busy}
-            onClick={handleGoogleClick}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M12 5.04c1.94 0 3.51.68 4.75 1.81l3.48-3.48C18.17 1.44 15.35 0 12 0 7.31 0 3.25 2.69 1.28 6.6l4.06 3.15C6.3 6.86 8.92 5.04 12 5.04z"
-              />
-              <path
-                fill="#4285F4"
-                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-2 3.72-4.94 3.72-8.69z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.34 14.25A7.2 7.2 0 0 1 4.96 12c0-.78.14-1.54.38-2.25L1.28 6.6A11.97 11.97 0 0 0 0 12c0 1.93.46 3.75 1.28 5.4l4.06-3.15z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.7-2.87c-1.08.72-2.45 1.16-4.23 1.16-3.08 0-5.7-1.82-6.66-4.71l-4.06 3.15C3.25 21.31 7.31 24 12 24z"
-              />
-            </svg>
-            <span>Continue with Google</span>
-          </button>
+          {googleClientId ? (
+            <div ref={googleBtnRef} className="gis-btn-slot" />
+          ) : (
+            <button
+              type="button"
+              className="btn btn-google"
+              disabled={busy}
+              onClick={handleGoogleFallbackClick}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#EA4335"
+                  d="M12 5.04c1.94 0 3.51.68 4.75 1.81l3.48-3.48C18.17 1.44 15.35 0 12 0 7.31 0 3.25 2.69 1.28 6.6l4.06 3.15C6.3 6.86 8.92 5.04 12 5.04z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-2 3.72-4.94 3.72-8.69z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.34 14.25A7.2 7.2 0 0 1 4.96 12c0-.78.14-1.54.38-2.25L1.28 6.6A11.97 11.97 0 0 0 0 12c0 1.93.46 3.75 1.28 5.4l4.06-3.15z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.7-2.87c-1.08.72-2.45 1.16-4.23 1.16-3.08 0-5.7-1.82-6.66-4.71l-4.06 3.15C3.25 21.31 7.31 24 12 24z"
+                />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+          )}
         </div>
 
         <div className="auth-divider">
