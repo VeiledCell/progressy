@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
+  Cloud,
   ListChecks,
   LogIn,
   Moon,
@@ -31,33 +32,46 @@ import {
 import { applyRecommendationToSchedule } from './utils/analytics';
 import {
   createGuestSession,
+  getActiveSupabaseSession,
   GUEST_LIMITS,
   hasCompletedAuthChoice,
-  loadSession,
-  signOutToGuest,
+  loadCachedSession,
+  saveCachedSession,
+  signOutAccount,
+  supabaseUserToSession,
 } from './utils/auth';
+import {
+  clearCloudRuns,
+  deleteCloudSchedule,
+  fetchCloudUserData,
+  insertCloudRun,
+  upsertCloudSchedule,
+  upsertCloudSchedulesBatch,
+  upsertCloudSettings,
+} from './utils/cloudSync';
 import { createId, formatClock } from './utils/format';
 import {
   loadActiveScheduleId,
   loadRuns,
   loadSchedules,
   loadSettings,
-  migrateGuestDataToUser,
   parseShareLinkFromHash,
   saveActiveScheduleId,
   saveRuns,
   saveSchedules,
   saveSettings,
 } from './utils/storage';
+import { supabase } from './utils/supabaseClient';
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<UserSession>(
-    () => loadSession() || createGuestSession()
+    () => loadCachedSession() || createGuestSession()
   );
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(
     () => !hasCompletedAuthChoice()
   );
   const [authReason, setAuthReason] = useState<string | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState<boolean>(false);
 
   const userId = currentUser.id;
   const isGuest = currentUser.provider === 'guest';
@@ -85,6 +99,9 @@ export const App: React.FC = () => {
   const [shareScheduleId, setShareScheduleId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const hydratedCloudUserRef = useRef<string | null>(null);
+  const settingsSyncTimerRef = useRef<number | null>(null);
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => {
@@ -97,53 +114,125 @@ export const App: React.FC = () => {
     setAuthModalOpen(true);
   }, []);
 
-  // Reload user-scoped data when switching accounts
-  const loadDataForUser = useCallback((session: UserSession) => {
+  // Load local cached data immediately, then hydrate from Supabase cloud if signed in
+  const syncUserSessionData = useCallback(async (session: UserSession) => {
     const uid = session.id;
-    const loadedSchedules = loadSchedules(uid);
-    const loadedRuns = loadRuns(uid);
-    const loadedSettings = loadSettings(uid);
+    const localScheds = loadSchedules(uid);
+    const localRuns = loadRuns(uid);
+    const localSettings = loadSettings(uid);
     if (session.provider !== 'guest' && session.name) {
-      loadedSettings.defaultDisplayName = session.name;
+      localSettings.defaultDisplayName = session.name;
     }
-    const savedActive = loadActiveScheduleId(loadedSchedules[0]?.id ?? '', uid);
-    setSchedules(loadedSchedules);
-    setRuns(loadedRuns);
-    setSettings(loadedSettings);
+    const localActive = loadActiveScheduleId(localScheds[0]?.id ?? '', uid);
+
+    setSchedules(localScheds);
+    setRuns(localRuns);
+    setSettings(localSettings);
     setActiveScheduleId(
-      loadedSchedules.some((s) => s.id === savedActive)
-        ? savedActive
-        : loadedSchedules[0]?.id ?? ''
+      localScheds.some((s) => s.id === localActive)
+        ? localActive
+        : localScheds[0]?.id ?? ''
     );
     setEditingSchedule(null);
+
+    if (session.provider === 'guest') {
+      hydratedCloudUserRef.current = null;
+      return;
+    }
+
+    setCloudSyncing(true);
+    try {
+      const cloud = await fetchCloudUserData(uid, session.name);
+      if (cloud) {
+        hydratedCloudUserRef.current = uid;
+        setSchedules(cloud.schedules);
+        setRuns(cloud.runs);
+        setSettings(cloud.settings);
+        setActiveScheduleId(cloud.activeScheduleId);
+        saveSchedules(cloud.schedules, uid);
+        saveRuns(cloud.runs, uid);
+        saveSettings(cloud.settings, uid);
+        saveActiveScheduleId(cloud.activeScheduleId, uid);
+      }
+    } finally {
+      setCloudSyncing(false);
+    }
   }, []);
 
-  const handleAuthenticated = useCallback(
-    (session: UserSession, importGuest = false) => {
-      if (importGuest && session.provider !== 'guest') {
-        migrateGuestDataToUser(session.id);
+  // Bootstrap real Supabase Auth session & subscribe to auth state changes
+  useEffect(() => {
+    if (!supabase) return;
+    let mounted = true;
+
+    getActiveSupabaseSession().then((active) => {
+      if (!mounted) return;
+      if (active) {
+        setCurrentUser(active);
+        setAuthModalOpen(false);
+        syncUserSessionData(active);
+      } else {
+        // If cached session claimed to be signed in but Supabase session expired, reset cleanly to guest
+        const cached = loadCachedSession();
+        if (cached && cached.provider !== 'guest') {
+          const guest = createGuestSession();
+          saveCachedSession(guest);
+          setCurrentUser(guest);
+          syncUserSessionData(guest);
+        }
       }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, sbSession) => {
+      if (!mounted) return;
+      if (sbSession?.user && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+        const mapped = supabaseUserToSession(sbSession.user);
+        saveCachedSession(mapped);
+        setCurrentUser(mapped);
+        setAuthModalOpen(false);
+        setAuthReason(null);
+        if (hydratedCloudUserRef.current !== mapped.id) {
+          syncUserSessionData(mapped);
+        }
+      } else if (event === 'SIGNED_OUT') {
+        const guest = createGuestSession();
+        saveCachedSession(guest);
+        setCurrentUser(guest);
+        syncUserSessionData(guest);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [syncUserSessionData]);
+
+  const handleAuthenticated = useCallback(
+    (session: UserSession) => {
+      saveCachedSession(session);
       setCurrentUser(session);
-      loadDataForUser(session);
       setAuthModalOpen(false);
       setAuthReason(null);
+      syncUserSessionData(session);
       if (session.provider === 'guest') {
         showToast('Using progressy in Limited Guest Mode');
       } else {
-        showToast(`Signed in as ${session.name}`);
+        showToast(`Signed in as ${session.name} — cloud sync active`);
       }
     },
-    [loadDataForUser, showToast]
+    [syncUserSessionData, showToast]
   );
 
-  const handleSignOut = useCallback(() => {
-    const guest = signOutToGuest();
+  const handleSignOut = useCallback(async () => {
+    const guest = await signOutAccount();
     setCurrentUser(guest);
-    loadDataForUser(guest);
+    syncUserSessionData(guest);
     showToast('Signed out — switched to Limited Guest Mode');
-  }, [loadDataForUser, showToast]);
+  }, [syncUserSessionData, showToast]);
 
-  // Persist user-scoped changes
+  // Persist local cache immediately
   useEffect(() => {
     saveSchedules(schedules, userId);
   }, [schedules, userId]);
@@ -160,6 +249,20 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (activeScheduleId) saveActiveScheduleId(activeScheduleId, userId);
   }, [activeScheduleId, userId]);
+
+  // Debounced cloud settings + activeSchedule sync for signed-in users
+  const queueCloudSettingsSync = useCallback(
+    (nextSettings: AppSettings, nextActiveId: string) => {
+      if (isGuest || !userId) return;
+      if (settingsSyncTimerRef.current !== null) {
+        window.clearTimeout(settingsSyncTimerRef.current);
+      }
+      settingsSyncTimerRef.current = window.setTimeout(() => {
+        upsertCloudSettings(userId, nextSettings, nextActiveId);
+      }, 600);
+    },
+    [isGuest, userId]
+  );
 
   // Check URL hash for shared progress/schedule links
   useEffect(() => {
@@ -182,9 +285,12 @@ export const App: React.FC = () => {
         const next = [record, ...prev];
         return isGuest ? next.slice(0, GUEST_LIMITS.maxRuns) : next;
       });
+      if (!isGuest) {
+        insertCloudRun(userId, record);
+      }
       showToast(`Session logged! Adherence score: ${record.adherenceScore}%`);
     },
-    [isGuest, showToast]
+    [isGuest, userId, showToast]
   );
 
   const { state: runnerState, actions: runnerActions } = useScheduleRunner(
@@ -234,7 +340,16 @@ export const App: React.FC = () => {
   }, [tab, settingsOpen, sharedPayload, authModalOpen, runnerActions]);
 
   const updateSettings = (patch: Partial<AppSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      queueCloudSettingsSync(next, activeScheduleId);
+      return next;
+    });
+  };
+
+  const handleSelectActiveSchedule = (id: string) => {
+    setActiveScheduleId(id);
+    queueCloudSettingsSync(settings, id);
   };
 
   const handleSaveSchedule = (saved: Schedule, makeActive = false) => {
@@ -245,17 +360,20 @@ export const App: React.FC = () => {
       }
       return [saved, ...prev];
     });
+    if (!isGuest) {
+      upsertCloudSchedule(userId, saved);
+    }
     if (makeActive) {
-      setActiveScheduleId(saved.id);
+      handleSelectActiveSchedule(saved.id);
       setTab('runner');
     }
-    showToast(`Saved "${saved.name}"`);
+    showToast(isGuest ? `Saved "${saved.name}" locally` : `Saved "${saved.name}" to cloud`);
   };
 
   const handleDuplicateSchedule = (source: Schedule) => {
     if (isGuest && schedules.length >= GUEST_LIMITS.maxSchedules) {
       openLoginGate(
-        `Limited Guest Mode allows up to ${GUEST_LIMITS.maxSchedules} schedules. Sign in to duplicate & save unlimited schedules!`
+        `Limited Guest Mode allows up to ${GUEST_LIMITS.maxSchedules} schedules. Sign in to duplicate & sync unlimited schedules!`
       );
       return;
     }
@@ -269,6 +387,9 @@ export const App: React.FC = () => {
       blocks: source.blocks.map((b) => ({ ...b, id: createId('b') })),
     };
     setSchedules((prev) => [copy, ...prev]);
+    if (!isGuest) {
+      upsertCloudSchedule(userId, copy);
+    }
     showToast(`Duplicated "${source.name}"`);
   };
 
@@ -277,14 +398,17 @@ export const App: React.FC = () => {
     const target = schedules.find((s) => s.id === id);
     const remaining = schedules.filter((s) => s.id !== id);
     setSchedules(remaining);
+    if (!isGuest) {
+      deleteCloudSchedule(userId, id);
+    }
     if (activeScheduleId === id && remaining[0]) {
-      setActiveScheduleId(remaining[0].id);
+      handleSelectActiveSchedule(remaining[0].id);
     }
     if (target) showToast(`Deleted "${target.name}"`);
   };
 
   const handleLoadAndRun = (id: string) => {
-    setActiveScheduleId(id);
+    handleSelectActiveSchedule(id);
     setTab('runner');
   };
 
@@ -302,16 +426,27 @@ export const App: React.FC = () => {
       blocks: s.blocks.map((b) => ({ ...b, id: createId('b') })),
     }));
     setSchedules((prev) => [...stamped, ...prev]);
+    if (!isGuest) {
+      upsertCloudSchedulesBatch(userId, stamped);
+    }
     showToast(`Imported ${stamped.length} schedule(s)`);
   };
 
   const handleApplyRecommendation = (rec: Recommendation) => {
     if (!rec.scheduleId) return;
+    let updatedSched: Schedule | null = null;
     setSchedules((prev) =>
-      prev.map((s) =>
-        s.id === rec.scheduleId ? applyRecommendationToSchedule(s, rec) : s
-      )
+      prev.map((s) => {
+        if (s.id === rec.scheduleId) {
+          updatedSched = applyRecommendationToSchedule(s, rec);
+          return updatedSched;
+        }
+        return s;
+      })
     );
+    if (!isGuest && updatedSched) {
+      upsertCloudSchedule(userId, updatedSched);
+    }
     showToast(`Applied recommendation: ${rec.actionLabel || rec.title}`);
   };
 
@@ -330,10 +465,13 @@ export const App: React.FC = () => {
       blocks: sched.blocks.map((b) => ({ ...b, id: createId('b') })),
     };
     setSchedules((prev) => [imported, ...prev]);
+    if (!isGuest) {
+      upsertCloudSchedule(userId, imported);
+    }
     setSharedPayload(null);
     window.history.replaceState(null, '', window.location.pathname);
     if (runNow) {
-      setActiveScheduleId(imported.id);
+      handleSelectActiveSchedule(imported.id);
       setTab('runner');
     } else {
       setTab('schedules');
@@ -393,7 +531,13 @@ export const App: React.FC = () => {
               type="button"
               className={`account-pill ${isGuest ? 'is-guest' : 'is-signed-in'}`}
               onClick={() => openLoginGate()}
-              title={isGuest ? 'Sign in with Google or progressy account' : 'Manage account'}
+              title={
+                isGuest
+                  ? 'Sign in to sync across desktop & mobile'
+                  : cloudSyncing
+                    ? 'Syncing with cloud…'
+                    : 'Cloud synced — manage account'
+              }
             >
               {isGuest ? (
                 <>
@@ -410,6 +554,10 @@ export const App: React.FC = () => {
                     )}
                   </span>
                   <span className="account-name-text">{currentUser.name}</span>
+                  <Cloud
+                    size={13}
+                    className={cloudSyncing ? 'accent-cyan' : 'accent-emerald'}
+                  />
                 </>
               )}
             </button>
@@ -448,7 +596,7 @@ export const App: React.FC = () => {
             activeSchedule={activeSchedule}
             runnerState={runnerState}
             settings={settings}
-            onSelectSchedule={(id) => setActiveScheduleId(id)}
+            onSelectSchedule={handleSelectActiveSchedule}
             onEditSchedule={(sched) => {
               setEditingSchedule(sched);
               setTab('schedules');
@@ -506,6 +654,7 @@ export const App: React.FC = () => {
             }}
             onClearRuns={() => {
               setRuns([]);
+              if (!isGuest) clearCloudRuns(userId);
               showToast('Run statistics cleared');
             }}
           />

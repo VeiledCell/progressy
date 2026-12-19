@@ -1,7 +1,7 @@
-import { UserSession } from '../types';
-import { createId } from './format';
+import type { User } from '@supabase/supabase-js';
+import { AuthProvider, UserSession } from '../types';
+import { isSupabaseConfigured, supabase } from './supabaseClient';
 
-const ACCOUNTS_KEY = 'progressy.accounts.v1';
 const SESSION_KEY = 'progressy.session.v1';
 const ONBOARDED_KEY = 'progressy.authOnboarded.v1';
 
@@ -11,15 +11,6 @@ export const GUEST_LIMITS = {
   allowSharing: false,
   allowStudioVoices: false,
 };
-
-interface StoredLocalAccount {
-  id: string;
-  name: string;
-  email: string;
-  salt: string;
-  passwordHash: string;
-  createdAt: number;
-}
 
 export function createGuestSession(): UserSession {
   return {
@@ -31,7 +22,31 @@ export function createGuestSession(): UserSession {
   };
 }
 
-export function loadSession(): UserSession | null {
+export function supabaseUserToSession(user: User): UserSession {
+  const providerRaw = user.app_metadata?.provider;
+  const provider: AuthProvider = providerRaw === 'google' ? 'google' : 'local';
+  const meta = user.user_metadata || {};
+  const email = user.email || '';
+  const name =
+    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta.name === 'string' && meta.name.trim()) ||
+    (email ? email.split('@')[0] : 'progressy User');
+  const avatarUrl =
+    (typeof meta.avatar_url === 'string' && meta.avatar_url) ||
+    (typeof meta.picture === 'string' && meta.picture) ||
+    undefined;
+
+  return {
+    id: user.id,
+    name,
+    email,
+    provider,
+    avatarUrl,
+    createdAt: user.created_at ? new Date(user.created_at).getTime() : Date.now(),
+  };
+}
+
+export function loadCachedSession(): UserSession | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
@@ -43,7 +58,7 @@ export function loadSession(): UserSession | null {
   }
 }
 
-export function saveSession(session: UserSession): void {
+export function saveCachedSession(session: UserSession): void {
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify(session));
     localStorage.setItem(ONBOARDED_KEY, '1');
@@ -54,60 +69,33 @@ export function saveSession(session: UserSession): void {
 
 export function hasCompletedAuthChoice(): boolean {
   try {
-    return localStorage.getItem(ONBOARDED_KEY) === '1' || !!localStorage.getItem(SESSION_KEY);
+    return (
+      localStorage.getItem(ONBOARDED_KEY) === '1' ||
+      Boolean(localStorage.getItem(SESSION_KEY))
+    );
   } catch {
     return false;
   }
 }
 
-export function signOutToGuest(): UserSession {
-  const guest = createGuestSession();
-  saveSession(guest);
-  return guest;
+export async function getActiveSupabaseSession(): Promise<UserSession | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session?.user) return null;
+  const session = supabaseUserToSession(data.session.user);
+  saveCachedSession(session);
+  return session;
 }
 
-async function hashPassword(password: string, salt: string): Promise<string> {
-  const input = `${salt}:${password}`;
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const buf = new TextEncoder().encode(input);
-    const digest = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  // Fallback deterministic hash for non-secure contexts
-  let hash = 0;
-  for (let i = 0; i < input.length; i++) {
-    hash = (hash << 5) - hash + input.charCodeAt(i);
-    hash |= 0;
-  }
-  return `fb-${Math.abs(hash).toString(16)}`;
-}
-
-function loadAccounts(): StoredLocalAccount[] {
-  try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as StoredLocalAccount[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveAccounts(accounts: StoredLocalAccount[]): void {
-  try {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-  } catch {
-    // Ignore
-  }
-}
-
-export async function registerLocalAccount(
+export async function signUpWithEmail(
   name: string,
   email: string,
   password: string
-): Promise<{ session?: UserSession; error?: string }> {
+): Promise<{
+  session?: UserSession;
+  needsEmailConfirmation?: boolean;
+  error?: string;
+}> {
   const cleanName = name.trim();
   const cleanEmail = email.trim().toLowerCase();
 
@@ -120,101 +108,95 @@ export async function registerLocalAccount(
   if (password.length < 6) {
     return { error: 'Password must be at least 6 characters.' };
   }
-
-  const accounts = loadAccounts();
-  if (accounts.some((a) => a.email === cleanEmail)) {
-    return { error: 'An account with this email already exists. Try signing in instead.' };
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
   }
 
-  const salt = createId('salt');
-  const passwordHash = await hashPassword(password, salt);
-  const account: StoredLocalAccount = {
-    id: createId('usr'),
-    name: cleanName,
+  const { data, error } = await supabase.auth.signUp({
     email: cleanEmail,
-    salt,
-    passwordHash,
-    createdAt: Date.now(),
-  };
+    password,
+    options: {
+      data: { full_name: cleanName },
+      emailRedirectTo: window.location.origin,
+    },
+  });
 
-  saveAccounts([...accounts, account]);
-  const session: UserSession = {
-    id: account.id,
-    name: account.name,
-    email: account.email,
-    provider: 'local',
-    createdAt: account.createdAt,
-  };
-  saveSession(session);
-  return { session };
+  if (error) {
+    return { error: error.message };
+  }
+
+  if (data.session?.user) {
+    const session = supabaseUserToSession(data.session.user);
+    saveCachedSession(session);
+    return { session };
+  }
+
+  if (data.user) {
+    // Supabase created the user and sent a confirmation email
+    return { needsEmailConfirmation: true };
+  }
+
+  return { error: 'Could not create account. Please try again.' };
 }
 
-export async function loginLocalAccount(
+export async function signInWithEmail(
   email: string,
   password: string
 ): Promise<{ session?: UserSession; error?: string }> {
   const cleanEmail = email.trim().toLowerCase();
-  const accounts = loadAccounts();
-  const found = accounts.find((a) => a.email === cleanEmail);
-  if (!found) {
-    return { error: 'No account found with that email. Create a new account instead.' };
+  if (!cleanEmail || !password) {
+    return { error: 'Enter your email and password.' };
+  }
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
   }
 
-  const hash = await hashPassword(password, found.salt);
-  if (hash !== found.passwordHash) {
-    return { error: 'Incorrect password. Please try again.' };
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+
+  if (error) {
+    return { error: error.message };
+  }
+  if (!data.user) {
+    return { error: 'Sign in failed. Please check your credentials.' };
   }
 
-  const session: UserSession = {
-    id: found.id,
-    name: found.name,
-    email: found.email,
-    provider: 'local',
-    createdAt: found.createdAt,
-  };
-  saveSession(session);
+  const session = supabaseUserToSession(data.user);
+  saveCachedSession(session);
   return { session };
 }
 
-export function getGoogleClientId(): string {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return env?.VITE_GOOGLE_CLIENT_ID?.trim() || '';
-}
-
-export function decodeGoogleJwtPayload(credential: string): {
-  sub?: string;
-  name?: string;
-  email?: string;
-  picture?: string;
-} | null {
-  try {
-    const parts = credential.split('.');
-    if (parts.length < 2) return null;
-    let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    while (b64.length % 4) b64 += '=';
-    const json = atob(b64);
-    return JSON.parse(json);
-  } catch {
-    return null;
+export async function signInWithGoogleOAuth(): Promise<{ error?: string }> {
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
   }
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+
+  if (error) {
+    if (error.message.toLowerCase().includes('provider')) {
+      return {
+        error:
+          'Google Sign-In is not yet enabled in your Supabase dashboard (Auth → Providers → Google). You can sign in with Email & Password right now!',
+      };
+    }
+    return { error: error.message };
+  }
+  return {};
 }
 
-export function loginWithGoogleProfile(profile: {
-  id?: string;
-  name: string;
-  email: string;
-  avatarUrl?: string;
-}): UserSession {
-  const cleanEmail = profile.email.trim().toLowerCase();
-  const stableId = profile.id || `google-${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
-  const session: UserSession = {
-    id: stableId,
-    name: profile.name.trim() || cleanEmail.split('@')[0] || 'Google User',
-    email: cleanEmail,
-    provider: 'google',
-    avatarUrl: profile.avatarUrl,
-    createdAt: Date.now(),
-  };
-  saveSession(session);
-  return session;
+export async function signOutAccount(): Promise<UserSession> {
+  if (supabase) {
+    await supabase.auth.signOut().catch(() => {});
+  }
+  const guest = createGuestSession();
+  saveCachedSession(guest);
+  return guest;
 }
