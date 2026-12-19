@@ -10,6 +10,7 @@ import {
   Plus,
   Save,
   Share2,
+  Sparkles,
   Trash2,
   Upload,
   Volume2,
@@ -36,6 +37,7 @@ interface SchedulesViewProps {
   settings: AppSettings;
   isGuest: boolean;
   onRequireLogin: (reason: string) => void;
+  onOpenQuickCapture: () => void;
   onStartEditing: (schedule: Schedule | null) => void;
   onSaveSchedule: (schedule: Schedule, makeActive?: boolean) => void;
   onDuplicateSchedule: (schedule: Schedule) => void;
@@ -118,6 +120,7 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
   settings,
   isGuest,
   onRequireLogin,
+  onOpenQuickCapture,
   onStartEditing,
   onSaveSchedule,
   onDuplicateSchedule,
@@ -793,6 +796,15 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
           >
             <Download size={15} />
             <span>Export</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenQuickCapture}
+            title="Speak or type unstructured tasks and time frames"
+          >
+            <Sparkles size={15} />
+            <span>Speak / Type</span>
           </button>
           <button type="button" className="btn btn-primary" onClick={openNewSchedule}>
             <Plus size={16} />

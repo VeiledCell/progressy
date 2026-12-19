@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AuthModal } from './components/AuthModal';
+import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { RunnerView } from './components/RunnerView';
 import { SchedulesView } from './components/SchedulesView';
 import { SettingsModal } from './components/SettingsModal';
@@ -94,6 +95,7 @@ export const App: React.FC = () => {
   const [tab, setTab] = useState<NavTab>('runner');
   const [editingSchedule, setEditingSchedule] = useState<Schedule | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [sharedPayload, setSharedPayload] = useState<SharedPayload | null>(null);
   const [shareRunId, setShareRunId] = useState<string | null>(null);
   const [shareScheduleId, setShareScheduleId] = useState<string | null>(null);
@@ -325,7 +327,7 @@ export const App: React.FC = () => {
   // Keyboard shortcut: Space to Play/Pause on Runner view
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (tab !== 'runner' || settingsOpen || sharedPayload || authModalOpen) return;
+      if (tab !== 'runner' || settingsOpen || sharedPayload || authModalOpen || quickCaptureOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
         return;
@@ -337,7 +339,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tab, settingsOpen, sharedPayload, authModalOpen, runnerActions]);
+  }, [tab, settingsOpen, sharedPayload, authModalOpen, quickCaptureOpen, runnerActions]);
 
   const updateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -352,10 +354,20 @@ export const App: React.FC = () => {
     queueCloudSettingsSync(settings, id);
   };
 
+  const handleOpenQuickCapture = () => {
+    setQuickCaptureOpen(true);
+  };
+
   const handleSaveSchedule = (saved: Schedule, makeActive = false) => {
+    const exists = schedules.some((s) => s.id === saved.id);
+    if (!exists && isGuest && schedules.length >= GUEST_LIMITS.maxSchedules) {
+      openLoginGate(
+        `Limited Guest Mode allows up to ${GUEST_LIMITS.maxSchedules} saved schedules. Sign in to save & sync your Quick Capture schedule!`
+      );
+      return;
+    }
     setSchedules((prev) => {
-      const exists = prev.some((s) => s.id === saved.id);
-      if (exists) {
+      if (prev.some((s) => s.id === saved.id)) {
         return prev.map((s) => (s.id === saved.id ? saved : s));
       }
       return [saved, ...prev];
@@ -601,6 +613,7 @@ export const App: React.FC = () => {
               setEditingSchedule(sched);
               setTab('schedules');
             }}
+            onOpenQuickCapture={handleOpenQuickCapture}
             onToggleMute={() =>
               updateSettings({ masterMute: !settings.masterMute })
             }
@@ -626,6 +639,7 @@ export const App: React.FC = () => {
             settings={settings}
             isGuest={isGuest}
             onRequireLogin={openLoginGate}
+            onOpenQuickCapture={handleOpenQuickCapture}
             onStartEditing={setEditingSchedule}
             onSaveSchedule={handleSaveSchedule}
             onDuplicateSchedule={handleDuplicateSchedule}
@@ -749,6 +763,23 @@ export const App: React.FC = () => {
             setAuthModalOpen(false);
             setAuthReason(null);
           }}
+        />
+      )}
+
+      {quickCaptureOpen && (
+        <QuickCaptureModal
+          settings={settings}
+          onSave={(schedule, startImmediately) => {
+            setQuickCaptureOpen(false);
+            handleSaveSchedule(schedule, startImmediately);
+          }}
+          onOpenInEditor={(schedule) => {
+            setQuickCaptureOpen(false);
+            setEditingSchedule(schedule);
+            setTab('schedules');
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onClose={() => setQuickCaptureOpen(false)}
         />
       )}
 

@@ -41,6 +41,7 @@ interface RunnerViewProps {
   settings: AppSettings;
   onSelectSchedule: (id: string) => void;
   onEditSchedule: (schedule: Schedule) => void;
+  onOpenQuickCapture: () => void;
   onToggleMute: () => void;
   onToggleVoicePrompt: () => void;
   onOpenSettings: () => void;
@@ -70,6 +71,7 @@ export const RunnerView: React.FC<RunnerViewProps> = ({
   settings,
   onSelectSchedule,
   onEditSchedule,
+  onOpenQuickCapture,
   onToggleMute,
   onToggleVoicePrompt,
   onOpenSettings,
@@ -157,6 +159,15 @@ export const RunnerView: React.FC<RunnerViewProps> = ({
             >
               <Edit3 size={15} />
               <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenQuickCapture}
+              title="Speak or type tasks and time frames to build a schedule instantly"
+            >
+              <Sparkles size={14} />
+              <span>Quick Capture</span>
             </button>
           </div>
         </div>

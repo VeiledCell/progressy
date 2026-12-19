@@ -2632,3 +2632,156 @@ p {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Quick Capture Modal --- */
+.quick-capture-modal {
+  max-width: 650px;
+}
+
+.capture-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.capture-examples {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-danger-solid {
+  background: var(--rose);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(244, 63, 94, 0.35);
+}
+
+.btn-danger-solid:hover {
+  filter: brightness(1.08);
+}
+
+.capture-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.capture-textarea {
+  resize: vertical;
+  min-height: 92px;
+  line-height: 1.5;
+  font-size: 0.92rem;
+}
+
+.capture-textarea.is-recording {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.18);
+}
+
+.capture-input-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recording-indicator {
+  color: var(--rose);
+  font-weight: 700;
+}
+
+.capture-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.capture-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.capture-title-input {
+  flex: 1;
+  min-width: 190px;
+  font-weight: 700;
+  background: var(--bg-card);
+}
+
+.capture-blocks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.capture-block-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.capture-block-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.capture-inline-label {
+  border: none;
+  background: transparent;
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--text);
+  width: 100%;
+  outline: none;
+  padding: 1px 0;
+}
+
+.capture-inline-label:focus {
+  border-bottom: 1px solid var(--primary);
+}
+
+.capture-dur-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.capture-dur-val {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  min-width: 44px;
+  text-align: center;
+}
+
+.capture-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.capture-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
