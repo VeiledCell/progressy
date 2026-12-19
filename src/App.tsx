@@ -72,6 +72,7 @@ export const App: React.FC = () => {
     () => !hasCompletedAuthChoice()
   );
   const [authReason, setAuthReason] = useState<string | null>(null);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<boolean>(false);
   const [cloudSyncing, setCloudSyncing] = useState<boolean>(false);
 
   const userId = currentUser.id;
@@ -188,12 +189,27 @@ export const App: React.FC = () => {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, sbSession) => {
       if (!mounted) return;
-      if (sbSession?.user && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+      if (event === 'PASSWORD_RECOVERY' && sbSession?.user) {
         const mapped = supabaseUserToSession(sbSession.user);
         saveCachedSession(mapped);
         setCurrentUser(mapped);
-        setAuthModalOpen(false);
+        setPasswordRecoveryMode(true);
+        setAuthModalOpen(true);
         setAuthReason(null);
+        if (hydratedCloudUserRef.current !== mapped.id) {
+          syncUserSessionData(mapped);
+        }
+      } else if (
+        sbSession?.user &&
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED')
+      ) {
+        const mapped = supabaseUserToSession(sbSession.user);
+        saveCachedSession(mapped);
+        setCurrentUser(mapped);
+        if (event !== 'USER_UPDATED') {
+          setAuthModalOpen(false);
+          setAuthReason(null);
+        }
         if (hydratedCloudUserRef.current !== mapped.id) {
           syncUserSessionData(mapped);
         }
@@ -201,6 +217,7 @@ export const App: React.FC = () => {
         const guest = createGuestSession();
         saveCachedSession(guest);
         setCurrentUser(guest);
+        setPasswordRecoveryMode(false);
         syncUserSessionData(guest);
       }
     });
@@ -757,9 +774,21 @@ export const App: React.FC = () => {
         <AuthModal
           currentUser={currentUser}
           reasonMessage={authReason}
+          recoveryMode={passwordRecoveryMode}
           onAuthenticated={handleAuthenticated}
+          onProfileUpdated={(updatedSession) => {
+            setCurrentUser(updatedSession);
+            updateSettings({ defaultDisplayName: updatedSession.name });
+          }}
+          onRecoveryComplete={() => {
+            setPasswordRecoveryMode(false);
+            setAuthModalOpen(false);
+            window.history.replaceState(null, '', window.location.pathname);
+            showToast('Password updated! You can now sign in with email & password.');
+          }}
           onSignOut={handleSignOut}
           onClose={() => {
+            setPasswordRecoveryMode(false);
             setAuthModalOpen(false);
             setAuthReason(null);
           }}

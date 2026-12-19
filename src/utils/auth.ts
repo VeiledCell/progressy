@@ -132,6 +132,13 @@ export async function signUpWithEmail(
   }
 
   if (data.user) {
+    // Supabase returns an obfuscated user with empty identities[] when email already exists (e.g. via Google)
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return {
+        error:
+          'An account with this email already exists (possibly via Google). Sign in with Google, or use "Forgot password?" to add a local password to that account.',
+      };
+    }
     // Supabase created the user and sent a confirmation email
     return { needsEmailConfirmation: true };
   }
@@ -237,6 +244,89 @@ export async function signInWithGoogleOAuth(): Promise<{ error?: string }> {
     return { error: error.message };
   }
   return {};
+}
+
+export async function sendPasswordResetEmail(
+  email: string
+): Promise<{ error?: string }> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { error: 'Please enter a valid email address.' };
+  }
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
+  }
+
+  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo: window.location.origin,
+  });
+  if (error) return { error: error.message };
+  return {};
+}
+
+export async function updateAccountPassword(
+  newPassword: string
+): Promise<{ session?: UserSession; error?: string }> {
+  if (newPassword.length < 6) {
+    return { error: 'Password must be at least 6 characters.' };
+  }
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
+  }
+
+  const { data, error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (error) return { error: error.message };
+  if (data.user) {
+    const session = supabaseUserToSession(data.user);
+    saveCachedSession(session);
+    return { session };
+  }
+  return {};
+}
+
+export async function updateAccountDisplayName(
+  displayName: string
+): Promise<{ session?: UserSession; error?: string }> {
+  const clean = displayName.trim();
+  if (clean.length < 2) {
+    return { error: 'Display name must be at least 2 characters.' };
+  }
+  if (!supabase || !isSupabaseConfigured) {
+    return { error: 'Cloud authentication is not configured for this build.' };
+  }
+
+  const { data, error } = await supabase.auth.updateUser({
+    data: { full_name: clean },
+  });
+  if (error) return { error: error.message };
+  if (data.user) {
+    const session = supabaseUserToSession(data.user);
+    saveCachedSession(session);
+    return { session };
+  }
+  return {};
+}
+
+export interface LinkedIdentityInfo {
+  id: string;
+  provider: string;
+  email?: string;
+}
+
+export async function getLinkedIdentities(): Promise<LinkedIdentityInfo[]> {
+  if (!supabase || !isSupabaseConfigured) return [];
+  const { data, error } = await supabase.auth.getUserIdentities();
+  if (error || !data?.identities) return [];
+  return data.identities.map((ident) => ({
+    id: ident.identity_id || ident.id,
+    provider: ident.provider,
+    email:
+      typeof ident.identity_data?.email === 'string'
+        ? ident.identity_data.email
+        : undefined,
+  }));
 }
 
 export async function signOutAccount(): Promise<UserSession> {
