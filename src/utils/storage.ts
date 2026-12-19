@@ -18,6 +18,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openaiVoice: 'coral',
   elevenlabsApiKey: '',
   elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM', // Rachel
+  aiParseProvider: 'gemini',
+  geminiApiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+  openaiParseModel: 'gpt-4o-mini',
   voicePromptEnabled: true,
   voicePromptDelaySec: 300, // 5 minutes default
   voicePromptWindowSec: 10, // 10 seconds default

@@ -1,4 +1,5 @@
 import {
+  AppSettings,
   BlockCategory,
   BlockColor,
   RingtoneId,
@@ -6,6 +7,20 @@ import {
   TimerBlock,
 } from '../types';
 import { createId, formatHumanDuration } from './format';
+
+export const GEMINI_PARSE_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash — Fast & smart (Recommended)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite — Fastest & lowest cost' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro — Best reasoning for messy plans' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash — Previous fast stable' },
+];
+
+export const OPENAI_PARSE_MODELS = [
+  { id: 'gpt-4o-mini', label: 'GPT-4o mini — Fast & low cost (Recommended)' },
+  { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini — Crisp instruction following' },
+  { id: 'gpt-4.1-nano', label: 'GPT-4.1 nano — Fastest lightweight' },
+  { id: 'gpt-4o', label: 'GPT-4o — Highest capability' },
+];
 
 export interface ParsedScheduleResult {
   schedule: Schedule;
@@ -439,37 +454,23 @@ export function parseUnstructuredSchedule(rawInput: string): ParsedScheduleResul
   };
 }
 
-export async function parseWithOpenAIBoost(
-  rawInput: string,
-  apiKey: string
-): Promise<{ result?: ParsedScheduleResult; error?: string }> {
-  if (!apiKey.trim()) {
-    return {
-      error:
-        'Add your OpenAI API key in Settings → Natural Non-Robotic Voices → OpenAI Studio AI to use AI Boost parsing.',
-    };
-  }
+interface RawAiSchedulePayload {
+  name?: string;
+  description?: string;
+  blocks?: {
+    label?: string;
+    durationSec?: number;
+    category?: BlockCategory;
+    notes?: string;
+  }[];
+}
 
+function buildAiSystemPrompt(): string {
   const nowStr = new Date().toLocaleTimeString([], {
     hour: 'numeric',
     minute: '2-digit',
   });
-
-  try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey.trim()}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        response_format: { type: 'json_object' },
-        temperature: 0.3,
-        messages: [
-          {
-            role: 'system',
-            content: `You turn unstructured spoken or typed user plans into a structured alarmed timer schedule for an app called progressy.
+  return `You turn unstructured spoken or typed user plans into a structured alarmed timer schedule for an app called progressy.
 Current local time is ${nowStr}.
 Return STRICT JSON with this schema:
 {
@@ -487,89 +488,218 @@ Return STRICT JSON with this schema:
 Rules:
 - Respect every task and explicit duration or deadline mentioned.
 - If the user gives a total time window (e.g. 'next 2 hours' or 'until 4pm') and un-timed tasks, allocate realistic durations summing cleanly to that window and include a brief break if over 75 minutes.
-- Keep durations in integer seconds (>= 30).`,
+- Keep durations in integer seconds (>= 30).`;
+}
+
+function normalizeAiJsonToSchedule(
+  content: string,
+  providerLabel: string,
+  modelId: string
+): { result?: ParsedScheduleResult; error?: string } {
+  // Strip optional markdown code fences if a model wraps JSON
+  const cleaned = content
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  let parsed: RawAiSchedulePayload;
+  try {
+    parsed = JSON.parse(cleaned) as RawAiSchedulePayload;
+  } catch {
+    return { error: `${providerLabel} returned invalid JSON. Try again or pick another model.` };
+  }
+
+  if (!Array.isArray(parsed.blocks) || parsed.blocks.length === 0) {
+    return { error: `${providerLabel} did not detect any tasks in that text.` };
+  }
+
+  const now = Date.now();
+  const validCats: BlockCategory[] = [
+    'focus',
+    'break',
+    'prep',
+    'exercise',
+    'routine',
+    'review',
+  ];
+
+  const blocks: TimerBlock[] = parsed.blocks.map((b, idx) => {
+    const label = (b.label || `Block ${idx + 1}`).trim();
+    const cls = classifyBlock(label, idx, parsed.blocks!.length);
+    const cat = b.category && validCats.includes(b.category) ? b.category : cls.category;
+    return {
+      id: createId('b'),
+      label,
+      durationSec: Math.max(30, Math.round(Number(b.durationSec) || 900)),
+      category: cat,
+      color: cls.color,
+      alertMode: 'both',
+      ringtone: cls.ringtone,
+      notes: b.notes?.trim() || '',
+      autoAdvance: true,
+      voicePromptOverride: 'inherit',
+    };
+  });
+
+  const totalSec = blocks.reduce((s, b) => s + b.durationSec, 0);
+  const schedule: Schedule = {
+    id: createId('sched'),
+    name: parsed.name?.trim() || `${formatHumanDuration(totalSec)} AI Plan`,
+    description:
+      parsed.description?.trim() ||
+      `AI-structured schedule via ${modelId} (${blocks.length} blocks, ${formatHumanDuration(
+        totalSec
+      )}).`,
+    tags: ['AI Capture', formatHumanDuration(totalSec)],
+    blocks,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    result: {
+      schedule,
+      detectedBudgetSec: totalSec,
+      source: 'ai',
+      summaryNote: `${providerLabel} (${modelId}) structured ${blocks.length} blocks totaling ${formatHumanDuration(
+        totalSec
+      )}.`,
+    },
+  };
+}
+
+export async function parseWithGeminiBoost(
+  rawInput: string,
+  apiKey: string,
+  model = 'gemini-2.5-flash'
+): Promise<{ result?: ParsedScheduleResult; error?: string }> {
+  if (!apiKey.trim()) {
+    return {
+      error:
+        'Add your Gemini API key in Settings → AI Boost Parse (Quick Capture) to use Gemini parsing.',
+    };
+  }
+
+  const chosenModel = model.trim() || 'gemini-2.5-flash';
+
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      chosenModel
+    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: buildAiSystemPrompt() }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: rawInput }],
           },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.3,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = (await res.json()) as { error?: { message?: string } };
+        detail = errJson.error?.message ? ` — ${errJson.error.message}` : '';
+      } catch {
+        // Ignore parse error
+      }
+      return {
+        error: `Gemini API failed (HTTP ${res.status})${detail}. Check your API key or model name in Settings.`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const text = data.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text || '')
+      .join('')
+      .trim();
+
+    if (!text) return { error: 'Gemini returned an empty response.' };
+    return normalizeAiJsonToSchedule(text, 'Gemini', chosenModel);
+  } catch {
+    return { error: 'Could not reach Gemini API. Falling back to instant local parser.' };
+  }
+}
+
+export async function parseWithOpenAIBoost(
+  rawInput: string,
+  apiKey: string,
+  model = 'gpt-4o-mini'
+): Promise<{ result?: ParsedScheduleResult; error?: string }> {
+  if (!apiKey.trim()) {
+    return {
+      error:
+        'Add your OpenAI API key in Settings → AI Boost Parse (Quick Capture) to use OpenAI parsing.',
+    };
+  }
+
+  const chosenModel = model.trim() || 'gpt-4o-mini';
+
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: chosenModel,
+        response_format: { type: 'json_object' },
+        temperature: 0.3,
+        messages: [
+          { role: 'system', content: buildAiSystemPrompt() },
           { role: 'user', content: rawInput },
         ],
       }),
     });
 
     if (!res.ok) {
-      return { error: `AI Boost request failed (HTTP ${res.status}). Check your OpenAI API key.` };
+      return {
+        error: `OpenAI API failed (HTTP ${res.status}). Check your OpenAI API key or model name in Settings.`,
+      };
     }
 
     const data = (await res.json()) as {
       choices?: { message?: { content?: string } }[];
     };
     const content = data.choices?.[0]?.message?.content;
-    if (!content) return { error: 'AI Boost returned an empty response.' };
+    if (!content) return { error: 'OpenAI returned an empty response.' };
 
-    const parsed = JSON.parse(content) as {
-      name?: string;
-      description?: string;
-      blocks?: {
-        label?: string;
-        durationSec?: number;
-        category?: BlockCategory;
-        notes?: string;
-      }[];
-    };
-
-    if (!Array.isArray(parsed.blocks) || parsed.blocks.length === 0) {
-      return { error: 'AI Boost did not detect any tasks.' };
-    }
-
-    const now = Date.now();
-    const blocks: TimerBlock[] = parsed.blocks.map((b, idx) => {
-      const label = (b.label || `Block ${idx + 1}`).trim();
-      const cls = classifyBlock(label, idx, parsed.blocks!.length);
-      const validCats: BlockCategory[] = [
-        'focus',
-        'break',
-        'prep',
-        'exercise',
-        'routine',
-        'review',
-      ];
-      const cat = b.category && validCats.includes(b.category) ? b.category : cls.category;
-      return {
-        id: createId('b'),
-        label,
-        durationSec: Math.max(30, Math.round(Number(b.durationSec) || 900)),
-        category: cat,
-        color: cls.color,
-        alertMode: 'both',
-        ringtone: cls.ringtone,
-        notes: b.notes?.trim() || '',
-        autoAdvance: true,
-        voicePromptOverride: 'inherit',
-      };
-    });
-
-    const totalSec = blocks.reduce((s, b) => s + b.durationSec, 0);
-    const schedule: Schedule = {
-      id: createId('sched'),
-      name: parsed.name?.trim() || `${formatHumanDuration(totalSec)} AI Plan`,
-      description:
-        parsed.description?.trim() ||
-        `AI-structured schedule (${blocks.length} blocks, ${formatHumanDuration(totalSec)}).`,
-      tags: ['AI Capture', formatHumanDuration(totalSec)],
-      blocks,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    return {
-      result: {
-        schedule,
-        detectedBudgetSec: totalSec,
-        source: 'ai',
-        summaryNote: `AI Boost structured ${blocks.length} optimized blocks totaling ${formatHumanDuration(
-          totalSec
-        )}.`,
-      },
-    };
+    return normalizeAiJsonToSchedule(content, 'OpenAI', chosenModel);
   } catch {
     return { error: 'Could not reach OpenAI API. Falling back to instant local parser.' };
   }
+}
+
+export async function parseWithAIBoost(
+  rawInput: string,
+  settings: AppSettings
+): Promise<{ result?: ParsedScheduleResult; error?: string }> {
+  if (settings.aiParseProvider === 'openai') {
+    return parseWithOpenAIBoost(
+      rawInput,
+      settings.openaiApiKey,
+      settings.openaiParseModel
+    );
+  }
+  return parseWithGeminiBoost(
+    rawInput,
+    settings.geminiApiKey,
+    settings.geminiModel
+  );
 }

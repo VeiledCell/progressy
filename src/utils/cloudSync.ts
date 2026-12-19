@@ -117,7 +117,12 @@ function rowToRun(row: RunRecordRow): RunRecord {
 
 /** Never upload private third-party API keys to Postgres; keep those local to the device */
 function sanitizeSettingsForCloud(settings: AppSettings): Partial<AppSettings> {
-  const { openaiApiKey: _o, elevenlabsApiKey: _e, ...safe } = settings;
+  const {
+    openaiApiKey: _o,
+    elevenlabsApiKey: _e,
+    geminiApiKey: _g,
+    ...safe
+  } = settings;
   return safe;
 }
 
@@ -195,6 +200,7 @@ export async function fetchCloudUserData(
     // Keep private API keys from local device
     openaiApiKey: localSettings.openaiApiKey || '',
     elevenlabsApiKey: localSettings.elevenlabsApiKey || '',
+    geminiApiKey: localSettings.geminiApiKey || '',
     defaultDisplayName:
       cloudSettingsRow?.settings?.defaultDisplayName ||
       displayName ||

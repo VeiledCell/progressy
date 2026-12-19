@@ -7,9 +7,10 @@ import {
   Sparkles,
   Sun,
   Volume2,
+  Wand2,
   X,
 } from 'lucide-react';
-import { AppSettings, VoiceEngine, VoicePresetId } from '../types';
+import { AIParseProvider, AppSettings, VoiceEngine, VoicePresetId } from '../types';
 import {
   ELEVENLABS_VOICES,
   getRankedVoices,
@@ -20,6 +21,7 @@ import {
   VOICE_PRESETS,
 } from '../utils/audio';
 import { formatHumanDuration } from '../utils/format';
+import { GEMINI_PARSE_MODELS, OPENAI_PARSE_MODELS } from '../utils/naturalParser';
 import { isVoiceRecognitionSupported } from '../utils/voicePrompt';
 
 interface SettingsModalProps {
@@ -108,6 +110,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const delayMinutes = Math.max(1, Math.round(settings.voicePromptDelaySec / 60));
+
+  const isCustomGeminiModel = !GEMINI_PARSE_MODELS.some(
+    (m) => m.id === settings.geminiModel
+  );
+  const isCustomOpenAIModel = !OPENAI_PARSE_MODELS.some(
+    (m) => m.id === settings.openaiParseModel
+  );
+  const [customModelMode, setCustomModelMode] = useState(
+    settings.aiParseProvider === 'gemini' ? isCustomGeminiModel : isCustomOpenAIModel
+  );
+
+  const handleSelectAiProvider = (provider: AIParseProvider) => {
+    onChange({ aiParseProvider: provider });
+    setCustomModelMode(
+      provider === 'gemini' ? isCustomGeminiModel : isCustomOpenAIModel
+    );
+  };
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
@@ -427,6 +446,152 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange({ elevenlabsApiKey: e.target.value })
                     }
                     placeholder="sk_..."
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* AI Boost Parse (Quick Capture) */}
+          <div className="settings-section-box">
+            <div className="settings-section-title">
+              <Wand2 size={16} className="accent-cyan" />
+              <strong>AI Boost Parse (Quick Capture)</strong>
+            </div>
+            <p className="muted-text small">
+              Choose which AI provider &amp; model powers the <strong>AI Boost Parse</strong> button when structuring messy spoken or typed brain-dumps. API keys stay strictly on this device.
+            </p>
+
+            <div className="segmented-tabs">
+              <button
+                type="button"
+                className={settings.aiParseProvider === 'gemini' ? 'is-active' : ''}
+                onClick={() => handleSelectAiProvider('gemini')}
+              >
+                Google Gemini
+              </button>
+              <button
+                type="button"
+                className={settings.aiParseProvider === 'openai' ? 'is-active' : ''}
+                onClick={() => handleSelectAiProvider('openai')}
+              >
+                OpenAI
+              </button>
+            </div>
+
+            {settings.aiParseProvider === 'gemini' ? (
+              <div className="studio-voice-box">
+                <div className="form-group">
+                  <label htmlFor="gemini-model-select">Gemini Model</label>
+                  <select
+                    id="gemini-model-select"
+                    className="select-input"
+                    value={customModelMode ? '__custom__' : settings.geminiModel}
+                    onChange={(e) => {
+                      if (e.target.value === '__custom__') {
+                        setCustomModelMode(true);
+                      } else {
+                        setCustomModelMode(false);
+                        onChange({ geminiModel: e.target.value });
+                      }
+                    }}
+                  >
+                    {GEMINI_PARSE_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                    <option value="__custom__">Custom Gemini model ID…</option>
+                  </select>
+                </div>
+
+                {customModelMode && (
+                  <div className="form-group">
+                    <label htmlFor="gemini-custom-model">Custom Gemini Model ID</label>
+                    <input
+                      id="gemini-custom-model"
+                      type="text"
+                      className="text-input"
+                      value={settings.geminiModel}
+                      onChange={(e) => onChange({ geminiModel: e.target.value })}
+                      placeholder="e.g. gemini-2.5-flash"
+                    />
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label htmlFor="gemini-api-key">
+                    Gemini API Key{' '}
+                    <span className="muted-inline">
+                      (from aistudio.google.com/apikey)
+                    </span>
+                  </label>
+                  <input
+                    id="gemini-api-key"
+                    type="password"
+                    className="text-input"
+                    value={settings.geminiApiKey}
+                    onChange={(e) => onChange({ geminiApiKey: e.target.value })}
+                    placeholder="AIza..."
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="studio-voice-box">
+                <div className="form-group">
+                  <label htmlFor="openai-parse-model-select">OpenAI Model</label>
+                  <select
+                    id="openai-parse-model-select"
+                    className="select-input"
+                    value={customModelMode ? '__custom__' : settings.openaiParseModel}
+                    onChange={(e) => {
+                      if (e.target.value === '__custom__') {
+                        setCustomModelMode(true);
+                      } else {
+                        setCustomModelMode(false);
+                        onChange({ openaiParseModel: e.target.value });
+                      }
+                    }}
+                  >
+                    {OPENAI_PARSE_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                    <option value="__custom__">Custom OpenAI model ID…</option>
+                  </select>
+                </div>
+
+                {customModelMode && (
+                  <div className="form-group">
+                    <label htmlFor="openai-custom-model">Custom OpenAI Model ID</label>
+                    <input
+                      id="openai-custom-model"
+                      type="text"
+                      className="text-input"
+                      value={settings.openaiParseModel}
+                      onChange={(e) =>
+                        onChange({ openaiParseModel: e.target.value })
+                      }
+                      placeholder="e.g. gpt-4o-mini"
+                    />
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label htmlFor="openai-parse-key">
+                    OpenAI API Key{' '}
+                    <span className="muted-inline">
+                      (shared with OpenAI Studio Voice)
+                    </span>
+                  </label>
+                  <input
+                    id="openai-parse-key"
+                    type="password"
+                    className="text-input"
+                    value={settings.openaiApiKey}
+                    onChange={(e) => onChange({ openaiApiKey: e.target.value })}
+                    placeholder="sk-..."
                   />
                 </div>
               </div>

@@ -18,7 +18,7 @@ import { formatHumanDuration, getScheduleTotalSeconds } from '../utils/format';
 import {
   ParsedScheduleResult,
   parseUnstructuredSchedule,
-  parseWithOpenAIBoost,
+  parseWithAIBoost,
 } from '../utils/naturalParser';
 import { isVoiceRecognitionSupported } from '../utils/voicePrompt';
 
@@ -196,10 +196,7 @@ export const QuickCaptureModal: React.FC<QuickCaptureModalProps> = ({
     setAiError(null);
     setAiLoading(true);
     try {
-      const { result, error } = await parseWithOpenAIBoost(
-        combined,
-        settings.openaiApiKey
-      );
+      const { result, error } = await parseWithAIBoost(combined, settings);
       if (error) {
         setAiError(error);
       } else if (result) {
@@ -343,10 +340,22 @@ export const QuickCaptureModal: React.FC<QuickCaptureModalProps> = ({
               className="btn btn-secondary btn-xs"
               disabled={!rawText.trim() || aiLoading}
               onClick={handleAiBoost}
-              title="Use OpenAI gpt-4o-mini (from Settings) to structure very messy brain-dumps"
+              title={`Use ${
+                settings.aiParseProvider === 'openai'
+                  ? `OpenAI (${settings.openaiParseModel})`
+                  : `Gemini (${settings.geminiModel})`
+              } from Settings to structure messy brain-dumps`}
             >
               <Sparkles size={13} />
-              <span>{aiLoading ? 'AI Structuring…' : 'AI Boost Parse'}</span>
+              <span>
+                {aiLoading
+                  ? 'AI Structuring…'
+                  : `AI Boost (${
+                      settings.aiParseProvider === 'openai'
+                        ? settings.openaiParseModel || 'OpenAI'
+                        : settings.geminiModel || 'Gemini'
+                    })`}
+              </span>
             </button>
           </div>
         </div>

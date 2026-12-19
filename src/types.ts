@@ -38,6 +38,8 @@ export interface UserSession {
 
 export type VoiceEngine = 'natural_browser' | 'openai' | 'elevenlabs';
 
+export type AIParseProvider = 'gemini' | 'openai';
+
 export type VoicePresetId =
   | 'warm_coach'
   | 'calm_studio'
@@ -140,6 +142,10 @@ export interface AppSettings {
   openaiVoice: string;
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
+  aiParseProvider: AIParseProvider;
+  geminiApiKey: string;
+  geminiModel: string;
+  openaiParseModel: string;
   voicePromptEnabled: boolean;
   voicePromptDelaySec: number; // Default 300 (5 min)
   voicePromptWindowSec: number; // Default 10s
