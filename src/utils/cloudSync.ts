@@ -115,12 +115,11 @@ function rowToRun(row: RunRecordRow): RunRecord {
   };
 }
 
-/** Never upload private third-party API keys to Postgres; keep those local to the device */
+/** Keep OpenAI/ElevenLabs voice keys local; sync Gemini API key & preferences to the user's RLS-protected account */
 function sanitizeSettingsForCloud(settings: AppSettings): Partial<AppSettings> {
   const {
     openaiApiKey: _o,
     elevenlabsApiKey: _e,
-    geminiApiKey: _g,
     ...safe
   } = settings;
   return safe;
@@ -197,10 +196,11 @@ export async function fetchCloudUserData(
     ...DEFAULT_SETTINGS,
     ...localSettings,
     ...(cloudSettingsRow?.settings || {}),
-    // Keep private API keys from local device
+    // Keep OpenAI/ElevenLabs keys local; hydrate Gemini API key from cloud account if present
     openaiApiKey: localSettings.openaiApiKey || '',
     elevenlabsApiKey: localSettings.elevenlabsApiKey || '',
-    geminiApiKey: localSettings.geminiApiKey || '',
+    geminiApiKey:
+      cloudSettingsRow?.settings?.geminiApiKey ?? localSettings.geminiApiKey ?? '',
     defaultDisplayName:
       cloudSettingsRow?.settings?.defaultDisplayName ||
       displayName ||

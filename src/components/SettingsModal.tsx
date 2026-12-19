@@ -459,7 +459,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <strong>AI Boost Parse (Quick Capture)</strong>
             </div>
             <p className="muted-text small">
-              Choose which AI provider &amp; model powers the <strong>AI Boost Parse</strong> button when structuring messy spoken or typed brain-dumps. API keys stay strictly on this device.
+              Choose which AI provider &amp; model powers the <strong>AI Boost Parse</strong> button when structuring messy spoken or typed brain-dumps. Your Gemini key &amp; model choice save to your account when signed in.
             </p>
 
             <div className="segmented-tabs">
@@ -523,7 +523,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label htmlFor="gemini-api-key">
                     Gemini API Key{' '}
                     <span className="muted-inline">
-                      (from aistudio.google.com/apikey)
+                      ({isGuest ? 'local only in Guest Mode' : 'saved & synced to your account'})
                     </span>
                   </label>
                   <input

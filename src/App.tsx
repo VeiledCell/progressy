@@ -263,6 +263,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     saveSettings(settings, userId);
     document.documentElement.setAttribute('data-theme', settings.theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        settings.theme === 'dark' ? '#080d1a' : '#ffffff'
+      );
+    }
   }, [settings, userId]);
 
   useEffect(() => {
@@ -278,7 +285,7 @@ export const App: React.FC = () => {
       }
       settingsSyncTimerRef.current = window.setTimeout(() => {
         upsertCloudSettings(userId, nextSettings, nextActiveId);
-      }, 600);
+      }, 350);
     },
     [isGuest, userId]
   );
@@ -821,7 +828,16 @@ export const App: React.FC = () => {
             setSettingsOpen(false);
             openLoginGate(reason);
           }}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            if (!isGuest && userId) {
+              if (settingsSyncTimerRef.current !== null) {
+                window.clearTimeout(settingsSyncTimerRef.current);
+                settingsSyncTimerRef.current = null;
+              }
+              upsertCloudSettings(userId, settings, activeScheduleId);
+            }
+            setSettingsOpen(false);
+          }}
         />
       )}
 
